@@ -173,6 +173,10 @@ class CfdiExcelConverter extends Component
             'IEPS pagado en la importación por la aplicación de la cuota de bebidas saborizadas CON ENDULCORANTES AÑADIDOS',
             'IEPS pagado en la importación por la aplicación de la cuota de bebidas energetizantes CON AZUCARES AÑADIDOS',
             'IEPS pagado en la importación por la aplicación de la cuota de bebidas energetizantes CON ENDULCORANTES AÑADIDOS',
+            // ── Columnas de referencia (al final para no alterar el layout SAT) ──
+            'Serie',
+            'Folio',
+            'Descripcion',
         ];
 
         $sheet->fromArray($headers, null, 'A1');
@@ -224,6 +228,8 @@ class CfdiExcelConverter extends Component
             $nomReceptor    = (string) ($receptor['Nombre']                  ?? '');
             $domFiscal      = (string) ($receptor['DomicilioFiscalReceptor'] ?? '');
             $lugarExpedicion = (string) ($comprobante['LugarExpedicion']     ?? '');
+            $serie           = (string) ($comprobante['Serie']               ?? '');
+            $folio           = (string) ($comprobante['Folio']               ?? '');
 
             // Campos comentados (no usados en columnas activas — reactivar si se necesitan):
             // $uuid = $fechaTimbrado = '';
@@ -333,6 +339,8 @@ class CfdiExcelConverter extends Component
                     'nomReceptor'     => $nomReceptor,
                     'domFiscal'       => $domFiscal,
                     'lugarExpedicion' => $lugarExpedicion,
+                    'serie'           => $serie,
+                    'folio'           => $folio,
                     'descripcion' => $descripcion,
                     'cantidad'    => (string) ($attrs['Cantidad'] ?? ''),
                     'claveUnidad' => (string) ($attrs['ClaveUnidad'] ?? ''),
@@ -409,8 +417,12 @@ class CfdiExcelConverter extends Component
                     'importeIeps'     => (float) ($entry['importeIeps'] ?: 0),
                     'importeIva'      => (float) ($entry['importeIva']  ?: 0),
                     'iepsColumns'     => array_map(fn($v) => (float) ($v ?: 0), $entry['iepsColumns']),
+                    // Facturas (Serie/Folio) de las que proviene el producto, sin repetir
+                    'facturas'        => [$entry['serie'] . '|' . $entry['folio'] => [$entry['serie'], $entry['folio']]],
                 ];
             } else {
+                $grouped[$desc]['facturas'][$entry['serie'] . '|' . $entry['folio']] = [$entry['serie'], $entry['folio']];
+
                 // Apariciones posteriores: sumar valores numéricos
                 $grouped[$desc]['cantidad']    += (float) ($entry['cantidad']    ?: 0);
                 $grouped[$desc]['baseIva']     += (float) ($entry['baseIva']     ?: 0);
@@ -484,6 +496,14 @@ class CfdiExcelConverter extends Component
             $claveEntidad    = $cpCodigos[$entry['domFiscal']]       ?? '00';
             $claveExpedicion = $cpCodigos[$entry['lugarExpedicion']] ?? '00';
 
+            // Serie / Folio: si el producto viene de varias facturas se listan todas
+            // (mismo orden en ambas columnas); si todas comparten serie se muestra una sola vez.
+            $series      = array_column($entry['facturas'], 0);
+            $folios      = array_column($entry['facturas'], 1);
+            $uniqueSerie = array_unique($series);
+            $serieFmt    = count($uniqueSerie) === 1 ? reset($uniqueSerie) : implode(', ', $series);
+            $folioFmt    = implode(', ', $folios);
+
             // ── Fila en el orden solicitado ───────────────────────────────────
             $excelRows[] = array_merge(
                 [
@@ -510,7 +530,12 @@ class CfdiExcelConverter extends Component
                     $importeIepsFmt,       // 27  IEPS Pagado / Trasladado (acumulado)
                     $importeIvaFmt,        // 28  IVA Pagado / Trasladado (acumulado)
                 ],
-                $ceroEsp18                 // 18 columnas IEPS especiales (siempre en 0)
+                $ceroEsp18,                // 18 columnas IEPS especiales (siempre en 0)
+                [
+                    $serieFmt,             // Serie de la(s) factura(s)
+                    $folioFmt,             // Folio de la(s) factura(s)
+                    $entry['descripcion'], // Descripción del producto
+                ]
                 // COLUMNAS COMENTADAS (reactivar cuando se necesiten):
                 // $entry['tipoComprobante'], $entry['uuid'], $entry['fechaEmision'],
                 // $entry['serie'], $entry['folio'], $entry['subTotal'], $entry['total'],
